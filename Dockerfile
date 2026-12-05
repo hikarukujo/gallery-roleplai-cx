@@ -21,11 +21,9 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt gunicorn
 
-# App code. config.py is generated from the env-driven example so no host paths bake in.
-COPY smartgallery.py wsgi.py config_example.py ./
+# App code. Settings come from the environment (GALLERY_* aliases included).
+COPY smartgallery.py wsgi.py ./
 COPY templates ./templates
-COPY static ./static
-RUN cp config_example.py config.py
 
 ENV GALLERY_SERVER_PORT=8189 \
     GALLERY_FFPROBE_MANUAL_PATH=/usr/bin/ffprobe
