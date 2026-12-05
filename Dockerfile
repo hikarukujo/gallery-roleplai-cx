@@ -1,7 +1,7 @@
 # SmartGallery (ComfyUI) container for AKS.
 #
 # Images are served from a FUSE-mounted S3 (QuObjects) bucket at /images — see the
-# s3fs sidecar in platform-infra/apps/gallery/deployment.yaml. The SQLite index and
+# s3fs sidecar in argocd-config/apps/gallery/deployment.yaml. The SQLite index and
 # thumbnails live on a LOCAL PVC at /cache (GALLERY_CACHE_DIR), never on the mount.
 FROM python:3.12-slim
 

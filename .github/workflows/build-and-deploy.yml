@@ -53,7 +53,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Bumps the build-sha annotation in platform-infra so Argo CD recreates the
+  # Bumps the build-sha annotation in argocd-config so Argo CD recreates the
   # pod, which re-pulls the freshly-pushed :latest image. Gallery is prod-only
   # (no dev variant), so there's a single channel/target.
   bump-platform-infra:
@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: hikarukujo/platform-infra
+          repository: pax-magellanic/argocd-config
           token: ${{ secrets.PLATFORM_INFRA_PAT }}
           path: platform-infra
 
@@ -72,6 +72,9 @@ jobs:
           NEW_TAG: ${{ needs.build.outputs.tag }}
         run: |
           FILE=apps/gallery/deployment.yaml
+          # The gallery app was removed from the cluster (argocd-config 10b82c6), so
+          # there is nothing to bump until an apps/gallery manifest exists again.
+          if [ ! -f "$FILE" ]; then echo "No $FILE in argocd-config; image pushed, nothing to roll"; exit 0; fi
           sed -i "s|build-sha: \".*\"|build-sha: \"${NEW_TAG}\"|" "$FILE"
           git config user.name  "gallery-ci"
           git config user.email "ci@roleplai.cx"
