@@ -53,7 +53,7 @@ dmypy.json
 .pyre/
 .pytype/
 .ruff_cache/
-.pylint.d/
+.pylint.d
 
 # Notebooks
 .ipynb_checkpoints
@@ -77,3 +77,14 @@ Thumbs.db
 /output/
 C:/sm/Data/Packages/ComfyUI/output/.sqlite_cache/gallery_cache.sqlite
 server.log
+
+# Build
+*.cmd
+*.log
+*.temp
+buildkitd.toml
+
+# Test artifacts
+compose-test.yaml
+SmartGallery
+temp
