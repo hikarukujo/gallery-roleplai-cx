@@ -1,116 +1,41 @@
-# Deletion Control Feature
+# Deletion control
 
-The Smart Gallery now includes comprehensive deletion control functionality that allows administrators to:
+Deletes, folder create, folder rename, and the storage refresh are allowed only from configured IP addresses. Upstream's role check does not block these when login is not forced, so this allowlist still applies in that open mode.
 
-1. **Enable/Disable Deletion Globally**: Completely prevent file and folder deletion for all users
-2. **IP-Based Access Control**: Allow deletion only from specific IP addresses or IP ranges (CIDR blocks)
+Other actions (move, copy, favorite, upload) are unchanged.
 
-## Configuration
+## Environment variables
 
-Add the following settings to your `config.py` file:
+`GALLERY_DELETION_ALLOWED_IPS` is a comma-separated list of addresses and CIDR blocks.
 
-```python
-# Deletion Control Settings
-ENABLE_DELETION = True  # Set to False to disable deletion completely
-DELETION_ALLOWED_IPS = ['192.168.1.100', '10.0.0.0/8']  # List of allowed IPs/CIDR blocks
-```
-
-## Environment Variables
-
-You can also configure these settings using environment variables:
+- Unset: the built-in allowlist is used (`107.204.190.58`). Deletion does not open up just because the variable is missing.
+- Set to an empty string: any IP may delete (`ENABLE_DELETION` still applies).
+- `GALLERY_ENABLE_DELETION=false`: deletion is off for every address.
 
 ```bash
 export GALLERY_ENABLE_DELETION=true
-export GALLERY_DELETION_ALLOWED_IPS="192.168.1.100,10.0.0.0/8,172.16.0.0/12"
+export GALLERY_DELETION_ALLOWED_IPS="192.168.1.100,10.0.0.0/8"
 ```
 
-## Configuration Examples
+The client address is the first `X-Forwarded-For` hop, then `X-Real-IP`, then the socket address. That matches the ingress in front of this app. A caller who can reach the process directly can spoof `X-Forwarded-For`.
 
-### Example 1: Disable Deletion Completely
-```python
-ENABLE_DELETION = False
-DELETION_ALLOWED_IPS = []
-```
+Disk deletes that are not the original gallery routes are covered too: saved OmniQuery prompts and queries, and Remix workflow templates. A route that removes a file returns 403 when the IP is not allowed. The gallery hides the delete, create-folder, and rename controls for those clients. The Refresh button is shown only to an allowed IP.
 
-### Example 2: Allow Deletion from Any IP (Default)
-```python
-ENABLE_DELETION = True
-DELETION_ALLOWED_IPS = []  # Empty list allows any IP
-```
+## AKS environment aliases
 
-### Example 3: Specific IP Addresses Only
-```python
-ENABLE_DELETION = True
-DELETION_ALLOWED_IPS = [
-    '192.168.1.100',  # Admin workstation
-    '10.0.0.50',      # Management server
-    '127.0.0.1'       # Localhost
-]
-```
+The cluster still sets the older `GALLERY_*` names. Those win when they are non-empty. Otherwise the upstream name is used.
 
-### Example 4: IP Ranges (CIDR Blocks)
-```python
-ENABLE_DELETION = True
-DELETION_ALLOWED_IPS = [
-    '192.168.1.0/24',    # Local network
-    '10.0.0.0/8',        # Private network range
-    '172.16.0.0/12'      # Another private range
-]
-```
+| Fork name | Upstream name |
+| --- | --- |
+| `GALLERY_BASE_OUTPUT_PATH` | `BASE_OUTPUT_PATH` |
+| `GALLERY_BASE_INPUT_PATH` | `BASE_INPUT_PATH` |
+| `GALLERY_CACHE_DIR` | `BASE_SMARTGALLERY_PATH` |
+| `GALLERY_SERVER_PORT` | `SERVER_PORT` |
+| `GALLERY_FFPROBE_MANUAL_PATH` | `FFPROBE_MANUAL_PATH` |
+| `GALLERY_PAGE_SIZE` | `PAGE_SIZE` |
+| `GALLERY_THUMBNAIL_WIDTH` | `THUMBNAIL_WIDTH` |
+| `GALLERY_WEBP_ANIMATED_FPS` | `WEBP_ANIMATED_FPS` |
 
-### Example 5: Mixed Configuration
-```python
-ENABLE_DELETION = True
-DELETION_ALLOWED_IPS = [
-    '192.168.1.100',     # Specific admin IP
-    '192.168.1.0/24',    # Local network range
-    '10.0.0.0/8'         # Corporate network
-]
-```
+`GALLERY_CACHE_DIR` is where SQLite and thumbnails go. Point it at a local volume, not the object-storage mount.
 
-## How It Works
-
-### IP Detection
-The system automatically detects the client's real IP address, even when behind proxies or load balancers by checking:
-1. `X-Forwarded-For` header (takes first IP if multiple)
-2. `X-Real-IP` header
-3. `request.remote_addr` as fallback
-
-### Permission Checking
-When a deletion request is made, the system:
-1. Checks if `ENABLE_DELETION` is `True`
-2. If IP restrictions are configured, validates the client IP against the allowed list
-3. Supports both individual IP addresses and CIDR network blocks
-4. Returns appropriate error messages when access is denied
-
-### Frontend Integration
-- Delete buttons are hidden/shown based on permissions
-- JavaScript can check permissions via `/galleryout/check_deletion_permission` endpoint
-- Error messages clearly indicate why deletion was denied
-
-## Security Notes
-
-- **CIDR Notation**: Use standard CIDR notation (e.g., `192.168.1.0/24`) for IP ranges
-- **Proxy Headers**: The system respects `X-Forwarded-For` and `X-Real-IP` headers for proper IP detection behind proxies
-- **Invalid IPs**: Invalid IP addresses or CIDR blocks in configuration are ignored (logged for debugging)
-- **Default Behavior**: When no IP restrictions are set, deletion is allowed from any IP (if `ENABLE_DELETION` is `True`)
-
-## Testing
-
-You can test the deletion permissions by:
-
-1. **Checking current status**: Visit `/galleryout/check_deletion_permission` to see your current IP and permission status
-2. **Trying deletion**: Attempt to delete a file - you'll get a clear error message if not permitted
-3. **Environment variables**: Use environment variables for temporary testing without modifying config files
-
-## Docker/Container Deployment
-
-For containerized deployments:
-
-```yaml
-environment:
-  - GALLERY_ENABLE_DELETION=true
-  - GALLERY_DELETION_ALLOWED_IPS=192.168.1.0/24,10.0.0.100
-```
-
-This feature provides robust control over deletion operations while maintaining ease of use for authorized users.
+`GALLERY_RCLONE_RC_URL` (for example `http://127.0.0.1:5572`) makes Refresh call rclone `vfs/forget` and then `vfs/refresh` with `recursive=true` before that folder is synced. Leave it empty on a normal disk; Refresh still succeeds and skips rclone.

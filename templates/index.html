@@ -9,6 +9,19 @@
     <link rel="icon" type="image/png" href="{{ app_logo_b64 }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css', v='2.25') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css', v='2.25') }}">
+    <style>
+        /* Hide file/folder mutation controls when the client IP is not allowlisted.
+           The server still returns 403; this only keeps the buttons out of the way. */
+        body.deletion-locked #delete-selected-btn,
+        body.deletion-locked #lightbox-delete-btn,
+        body.deletion-locked .item-actions .delete-btn,
+        body.deletion-locked .ip-gated {
+            display: none !important;
+        }
+    </style>
+    <script>
+        window.deletionAllowed = {{ deletion_allowed | default(false) | tojson }};
+    </script>
 
 <script>
 // --- EARLY INSTANT ESC KEY LISTENER FOR CLUSTERING EXIT (MAC & SAFARI OPTIMIZED) ---
@@ -261,7 +274,7 @@ document.addEventListener('focusout', function(e) {
 
 </head>
 
-<body>
+<body class="{% if not deletion_allowed %}deletion-locked{% endif %}">
     <div id="notification-container"></div>
     <!-- GENERAL OPTIONS POPOVER -->
     <div id="options-popover">
@@ -635,7 +648,10 @@ document.addEventListener('focusout', function(e) {
                     <div class="sidebar-toolbar" style="border-bottom:none; padding: 5px 0 10px 0; display: flex; gap: 5px;">
                         <input type="search" class="search-input-compact" id="folder-search-nav" placeholder="🔍 Search folders..." style="flex-grow:1;">
                         <button class="sidebar-tool-btn sort-btn-mini" id="folder-sort-toggle-nav">A-Z</button>
-                        <button class="sidebar-tool-btn" onclick="createFolder()" title="Create New Folder">➕</button>
+                        <button class="sidebar-tool-btn ip-gated" onclick="createFolder()" title="Create New Folder">➕</button>
+                        {% if deletion_allowed %}
+                        <button class="sidebar-tool-btn" id="refresh-fs-btn" onclick="refreshFilesystem()" title="Refresh this folder from storage">♻️</button>
+                        {% endif %}
                         <button class="sidebar-tool-btn" onclick="openMountModal()" title="Link External Folder (Mount)">🔗</button>
                     </div>
                     <div class="folder-tree-container" style="border:none; padding:0; background:transparent; box-shadow:none;">
@@ -1410,7 +1426,7 @@ document.addEventListener('focusout', function(e) {
             <button id="col-selected-btn" class="sel-btn" onclick="openTaggingModal('collection')" title="Add/Remove from Collection (A)">📚</button>
             
             <!-- Delete (Always visible for speed) -->
-            <button id="delete-selected-btn" class="sel-btn danger" title="Delete Selected">🗑️</button>
+            <button id="delete-selected-btn" class="sel-btn danger ip-gated" title="Delete Selected">🗑️</button>
             
             <!-- More Menu Trigger -->
             <button class="sel-btn" onclick="toggleSelMenu()" title="More Actions">⋮</button>
@@ -1471,7 +1487,7 @@ document.addEventListener('focusout', function(e) {
                 <a id="lightbox-workflow" href="#" class="workflow-btn lb-hide-mobile" title="Download Workflow">⚙️</a>
                 <button id="lightbox-filmstrip-btn" class="lb-hide-mobile" title="Generate Storyboard" onclick="openStoryboard(null)" style="display:none;">🎞️</button>
                 <button id="lightbox-copy-json" class="lb-hide-mobile" title="Copy Workflow to Clipboard" style="display:none;">📋</button>
-                <button id="lightbox-delete-btn" title="Delete File">🗑️</button>
+                <button id="lightbox-delete-btn" class="ip-gated" title="Delete File">🗑️</button>
                 <a id="lightbox-new-tab" class="lb-hide-mobile" href="#" target="_blank" title="Open in New Tab">↗️</a>
                 <button class="close-btn" onclick="closeLightbox()" title="Close">×</button>
             </div>
@@ -2941,6 +2957,28 @@ document.addEventListener('focusout', function(e) {
         let totalFiles = {{ total_files }};
         let totalFolderFiles = {{ total_folder_files }};
         const currentFolderKey = '{{ current_folder_key }}';
+        async function refreshFilesystem() {
+            if (!window.deletionAllowed) return;
+            const btn = document.getElementById('refresh-fs-btn');
+            if (btn) btn.disabled = true;
+            try {
+                const response = await fetch(`/galleryout/refresh_fs/${encodeURIComponent(currentFolderKey)}`, { method: 'POST' });
+                if (!response.ok) {
+                    let message = 'Refresh was not permitted.';
+                    try {
+                        const data = await response.json();
+                        if (data && data.message) message = data.message;
+                    } catch (e) { /* keep default */ }
+                    if (typeof showNotification === 'function') showNotification(message, 'error');
+                    return;
+                }
+                window.location.reload();
+            } catch (error) {
+                if (typeof handleError === 'function') handleError(error);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
         const ancestorKeys = {{ ancestor_keys | tojson }};
         // --- IDENTITY LOGIC FOR RATING ---
         // Try to get ID from session template variable if available, otherwise fallback or gen new
@@ -3450,7 +3488,7 @@ document.addEventListener('focusout', function(e) {
                     if (folder.is_mount) {
                         deleteOption = `<button onclick="unmountFolder(event, '${folderKey}', '${folderDisplayName}')" style="color:#ff6b6b; border-top:1px solid rgba(255,255,255,0.1);">⛓️ Unmount</button>`;
                     } else {
-                        deleteOption = `<button onclick="deleteFolder(event, '${folderKey}', '${folderDisplayName}')" style="color:#ff6b6b;">🗑️ Delete</button>`;
+                        deleteOption = `<button class="ip-gated" onclick="deleteFolder(event, '${folderKey}', '${folderDisplayName}')" style="color:#ff6b6b;">🗑️ Delete</button>`;
                     }
 
                     actionsHTML = `
@@ -3459,8 +3497,8 @@ document.addEventListener('focusout', function(e) {
                             <div class="folder-dropdown">
                                 <button onclick="showFolderInfo(event, '${folderKey}')">ℹ️ Info</button>
                                 ${aiBtn}
-                                <button onclick="createSubfolderFromMenu(event, '${folderKey}')">➕ New Subfolder</button>
-                                ${!folder.is_mount ? `<button onclick="renameFolder(event, '${folderKey}', '${folderDisplayName}')">✏️ Rename</button>` : ''}
+                                <button class="ip-gated" onclick="createSubfolderFromMenu(event, '${folderKey}')">➕ New Subfolder</button>
+                                ${!folder.is_mount ? `<button class="ip-gated" onclick="renameFolder(event, '${folderKey}', '${folderDisplayName}')">✏️ Rename</button>` : ''}
                                 ${!folder.is_mount ? `<button onclick="openMoveFolderModal(event, '${folderKey}')">📁 Move</button>` : ''}
                                 ${deleteOption}
                                 <hr style="border:0; border-top:1px solid rgba(255,255,255,0.1); margin:4px 0;">
@@ -4281,7 +4319,7 @@ document.addEventListener('focusout', function(e) {
                             ${file.is_favorite ? '⭐' : '☆'}
                         </button>
                         <a href="/galleryout/download/${file.id}" onclick="event.stopPropagation()" title="Download">💾</a>
-                        <button class="delete-btn" onclick="deleteFile(event, '${file.id}', this)">🗑️</button>
+                        <button class="delete-btn ip-gated" onclick="deleteFile(event, '${file.id}', this)">🗑️</button>
                     </div>
                 </div>
             `;
@@ -4454,7 +4492,16 @@ document.addEventListener('focusout', function(e) {
             createFolder(folderKey);
         }
 
+        function mutationBlocked(action) {
+            if (window.deletionAllowed) return false;
+            if (typeof showNotification === 'function') {
+                showNotification(action + ' is not permitted from this IP.', 'error');
+            }
+            return true;
+        }
+
         async function createFolder(explicitParentKey = null) {
+            if (mutationBlocked('Folder creation')) return;
             let targetParentKey = explicitParentKey;
             if (!targetParentKey) {
                 targetParentKey = (typeof currentFolderKey !== 'undefined' && foldersData && foldersData[currentFolderKey])
@@ -4541,6 +4588,7 @@ document.addEventListener('focusout', function(e) {
         
         async function renameFolder(event, folderKey, oldName) {
             event.stopPropagation();
+            if (mutationBlocked('Folder rename')) return;
             const newName = await smartPrompt("✏️ Rename Folder", `Enter the new name for "${oldName}":`, oldName);
 
             if (newName && newName.trim() && newName.trim() !== oldName) {
@@ -4555,6 +4603,7 @@ document.addEventListener('focusout', function(e) {
         }
         async function deleteFolder(event, folderKey, folderName) {
             event.stopPropagation();
+            if (mutationBlocked('Folder deletion')) return;
             const confirmed = await smartConfirm(
                 "🗑️ Delete Folder?", 
                 `Delete the folder "${folderName}" and all its contents?\nThis cannot be undone.`, 
@@ -4944,6 +4993,7 @@ document.addEventListener('focusout', function(e) {
         // Added skipConfirm parameter for Quick Delete via keyboard
         async function deleteFile(event, fileId, element, skipConfirm = false) {
             if (event) event.stopPropagation();
+            if (mutationBlocked('Deletion')) return;
 
             // Check if we are inside a Virtual Collection (but not "All Collections")
             const inCollection = (typeof GLOBAL_VIEW_IS_COLLECTION !== 'undefined' && GLOBAL_VIEW_IS_COLLECTION && GLOBAL_VIEW_COLL_ID !== 'all');
@@ -5294,6 +5344,7 @@ document.addEventListener('focusout', function(e) {
             hideDropZone(); 
         }
         async function deleteSelected() {
+            if (mutationBlocked('Deletion')) return;
             const count = selectedFiles.size;
             if (count > 0) {
                 const inCollection = (typeof GLOBAL_VIEW_IS_COLLECTION !== 'undefined' && GLOBAL_VIEW_IS_COLLECTION && GLOBAL_VIEW_COLL_ID !== 'all');

@@ -40,7 +40,7 @@ def _wait_for_mount(path, timeout=180):
 
 
 def _bootstrap():
-    # Cache dirs live on the local PVC (GALLERY_CACHE_DIR); make sure they exist.
+    # Cache dirs live on the local PVC (GALLERY_CACHE_DIR -> BASE_SMARTGALLERY_PATH).
     for d in (THUMBNAIL_CACHE_DIR, SQLITE_CACHE_DIR):
         os.makedirs(d, exist_ok=True)
     _wait_for_mount(BASE_OUTPUT_PATH)

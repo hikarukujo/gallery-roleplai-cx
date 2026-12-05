@@ -14,5 +14,6 @@ __pycache__/
 server.log
 .env
 .env.*
-# Generated in the image from config_example.py; don't ship local host paths.
+# Local config leftovers. The image reads environment variables only.
 config.py
+config_example.py

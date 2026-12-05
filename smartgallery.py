@@ -8,6 +8,7 @@
 # GitHub: https://github.com/biagiomaf/smart-comfyui-gallery
 
 import os
+import ipaddress
 import hashlib
 import tempfile
 import cv2
@@ -147,14 +148,29 @@ except ImportError:
 # Remember: environment variables take priority over these default values.
 # ============================================================================
 
+def _prefer_env(alias, primary, default):
+    """Prefer a fork GALLERY_* name when it is set and non-empty.
+
+    The AKS deployment still uses the older GALLERY_* variables. Upstream names
+    apply only when that alias is unset, so an existing pod does not fall
+    through to the Windows path defaults.
+    """
+    alias_val = os.environ.get(alias)
+    if alias_val is not None and str(alias_val).strip() != '':
+        return str(alias_val)
+    primary_val = os.environ.get(primary)
+    if primary_val is not None and str(primary_val).strip() != '':
+        return str(primary_val)
+    return default
+
 # Path to the ComfyUI 'output' folder.
 # Common locations:
 #   Windows: C:/ComfyUI/output or C:/Users/YourName/ComfyUI/output
 #   Linux/Mac: /home/username/ComfyUI/output or ~/ComfyUI/output
-BASE_OUTPUT_PATH = os.environ.get('BASE_OUTPUT_PATH', 'C:/ComfyUI/output')
+BASE_OUTPUT_PATH = _prefer_env('GALLERY_BASE_OUTPUT_PATH', 'BASE_OUTPUT_PATH', 'C:/ComfyUI/output')
 
 # Path to the ComfyUI 'input' folder 
-BASE_INPUT_PATH = os.environ.get('BASE_INPUT_PATH', 'C:/ComfyUI/input')
+BASE_INPUT_PATH = _prefer_env('GALLERY_BASE_INPUT_PATH', 'BASE_INPUT_PATH', 'C:/ComfyUI/input')
 
 # --- Granular Paths for Advanced Setups (Docker, Stability Matrix, extra_model_paths.yaml) ---
 # If not set, they fallback to the standard ComfyUI relative structure
@@ -170,7 +186,9 @@ UNET_PATH = os.environ.get('UNET_PATH', os.path.join(BASE_MODELS_PATH, 'unet'))
 # Change this if you want the cache stored separately for better performance
 # or to keep system files separate from gallery content.
 # Leave as-is if you are unsure. 
-BASE_SMARTGALLERY_PATH = os.environ.get('BASE_SMARTGALLERY_PATH', BASE_OUTPUT_PATH)
+# GALLERY_CACHE_DIR is the AKS name for this path: a local PVC, never the
+# object-storage mount. SQLite and thumbnails are stored under it.
+BASE_SMARTGALLERY_PATH = _prefer_env('GALLERY_CACHE_DIR', 'BASE_SMARTGALLERY_PATH', BASE_OUTPUT_PATH)
 
 # Path to ffprobe executable (part of ffmpeg).
 # Common locations:
@@ -179,26 +197,26 @@ BASE_SMARTGALLERY_PATH = os.environ.get('BASE_SMARTGALLERY_PATH', BASE_OUTPUT_PA
 #   Mac: /usr/local/bin/ffprobe or /opt/homebrew/bin/ffprobe
 # Required for extracting workflows from .mp4 files.
 # NOTE: A full ffmpeg installation is highly recommended.
-FFPROBE_MANUAL_PATH = os.environ.get('FFPROBE_MANUAL_PATH', "C:/ffmpeg/bin/ffprobe.exe")
+FFPROBE_MANUAL_PATH = _prefer_env('GALLERY_FFPROBE_MANUAL_PATH', 'FFPROBE_MANUAL_PATH', "C:/ffmpeg/bin/ffprobe.exe")
 
 # Port on which the gallery web server will run. 
 # Must be different from the ComfyUI port (usually 8188).
 # The gallery does not require ComfyUI to be running; it works independently.
-SERVER_PORT = int(os.environ.get('SERVER_PORT', 8189))
+SERVER_PORT = int(_prefer_env('GALLERY_SERVER_PORT', 'SERVER_PORT', '8189'))
 
 # Width (in pixels) of the generated thumbnails.
-THUMBNAIL_WIDTH = int(os.environ.get('THUMBNAIL_WIDTH', 300))
+THUMBNAIL_WIDTH = int(_prefer_env('GALLERY_THUMBNAIL_WIDTH', 'THUMBNAIL_WIDTH', '300'))
 
 
 # Assumed frame rate for animated WebP files.  
 # Many tools, including ComfyUI, generate WebP animations at ~16 FPS.  
 # Adjust this value if your WebPs use a different frame rate,  
 # so that animation durations are calculated correctly.
-WEBP_ANIMATED_FPS = float(os.environ.get('WEBP_ANIMATED_FPS', 16.0))
+WEBP_ANIMATED_FPS = float(_prefer_env('GALLERY_WEBP_ANIMATED_FPS', 'WEBP_ANIMATED_FPS', '16.0'))
 
 # Maximum number of files to load initially before showing a "Load more" button.  
 # Use a very large number (e.g., 9999999) for "infinite" loading.
-PAGE_SIZE = int(os.environ.get('PAGE_SIZE', 100))
+PAGE_SIZE = int(_prefer_env('GALLERY_PAGE_SIZE', 'PAGE_SIZE', '100'))
 
 # Names of special folders (e.g., 'video', 'audio').  
 # These folders will appear in the menu only if they exist inside BASE_OUTPUT_PATH.  
@@ -326,6 +344,20 @@ IS_EXHIBITION_MODE = False
 ENABLE_AI_SEARCH = os.environ.get('ENABLE_AI_SEARCH', 'false').lower() == 'true'
 GENERATE_WAVEFORMS = os.environ.get('GENERATE_WAVEFORMS', 'false').lower() == 'true'
 COMFYUI_SERVER_URL = os.environ.get('COMFYUI_SERVER_URL', 'http://127.0.0.1:8188')
+
+# Deletion is allowed only from these IPs (single addresses or CIDR blocks).
+# Unset keeps the house allowlist. An explicit empty value allows any IP.
+# GALLERY_ENABLE_DELETION=false turns deletion off for every address.
+ENABLE_DELETION = os.environ.get('GALLERY_ENABLE_DELETION', 'true').lower() == 'true'
+if 'GALLERY_DELETION_ALLOWED_IPS' in os.environ:
+    _deletion_allowed_ips_env = os.environ.get('GALLERY_DELETION_ALLOWED_IPS', '')
+else:
+    _deletion_allowed_ips_env = '107.204.190.58'
+DELETION_ALLOWED_IPS = [ip.strip() for ip in _deletion_allowed_ips_env.split(',') if ip.strip()]
+
+# rclone remote-control URL. When the output folder is an rclone mount, the
+# Refresh button calls vfs/forget then vfs/refresh. Empty disables that call.
+RCLONE_RC_URL = os.environ.get('GALLERY_RCLONE_RC_URL', '').rstrip('/')
 
 # ============================================================================
 # END OF USER CONFIGURATION
@@ -631,6 +663,14 @@ def print_configuration():
     print_row("SmartGallery Path", BASE_SMARTGALLERY_PATH, True)
     print_row("FFprobe Path", FFPROBE_MANUAL_PATH, True)
     print_row("Delete To (Trash)", DELETE_TO if DELETE_TO else "Disabled (Permanent Delete)", DELETE_TO is not None)
+    if not ENABLE_DELETION:
+        deletion_desc = "Disabled"
+    elif not DELETION_ALLOWED_IPS:
+        deletion_desc = "Any IP"
+    else:
+        deletion_desc = ", ".join(DELETION_ALLOWED_IPS)
+    print_row("Deletion Allowed IPs", deletion_desc)
+    print_row("rclone RC URL", RCLONE_RC_URL or "Disabled")
     print_row("WebP Animated FPS", WEBP_ANIMATED_FPS)
     print_row("Page Size", PAGE_SIZE)
     print_row("Stream Threshold", f"{STREAM_THRESHOLD_MB} MB")
@@ -704,6 +744,51 @@ def management_api_only(f):
             if FORCE_LOGIN:
                 return jsonify({'status': 'error', 'message': 'Unauthorized: Authentication required.'}), 401
 
+        return f(*args, **kwargs)
+    return decorated_function
+
+def is_deletion_allowed(client_ip):
+    """Return (allowed, reason) for the deletion / mutation IP allowlist."""
+    if not ENABLE_DELETION:
+        return False, "Deletion is disabled in configuration"
+    if not DELETION_ALLOWED_IPS:
+        return True, "Deletion allowed"
+    try:
+        client_addr = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return False, f"Invalid client IP format: {client_ip}"
+    for allowed_ip in DELETION_ALLOWED_IPS:
+        try:
+            if '/' in allowed_ip:
+                if client_addr in ipaddress.ip_network(allowed_ip, strict=False):
+                    return True, "IP allowed by CIDR rule"
+            elif client_addr == ipaddress.ip_address(allowed_ip):
+                return True, "IP explicitly allowed"
+        except ValueError:
+            continue
+    return False, f"IP {client_ip} not in allowed list"
+
+def get_client_ip():
+    """Real client IP: first X-Forwarded-For hop, then X-Real-IP, then remote_addr."""
+    x_forwarded_for = request.headers.get('X-Forwarded-For')
+    if x_forwarded_for:
+        return x_forwarded_for.split(',')[0].strip()
+    x_real_ip = request.headers.get('X-Real-IP')
+    if x_real_ip:
+        return x_real_ip.strip()
+    return request.remote_addr
+
+def deletion_ip_required(f):
+    """Reject locked mutations unless the client IP is on the allowlist.
+
+    Upstream's management_api_only still lets anonymous callers through when
+    login is not forced. This check runs first, including in that open mode.
+    """
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        allowed, reason = is_deletion_allowed(get_client_ip())
+        if not allowed:
+            return jsonify({'status': 'error', 'message': f'Not permitted: {reason}'}), 403
         return f(*args, **kwargs)
     return decorated_function
 
@@ -4377,6 +4462,59 @@ def strip_media_metadata(input_path, output_path, file_type):
 def gallery_redirect_base():
     return redirect(url_for('gallery_view', folder_key='_root_'))
 
+@app.route('/healthz')
+def healthz():
+    # Liveness: 200 as soon as the web server is up, before the first scan finishes.
+    return 'ok', 200
+
+def refresh_mount_dir(relative_path=''):
+    """Force rclone to re-read `relative_path` (relative to BASE_OUTPUT_PATH).
+
+    rclone caches listings for --dir-cache-time, and a plain vfs/refresh can miss
+    objects created on the remote. Forget the dir first, then refresh recursively.
+    No-op unless GALLERY_RCLONE_RC_URL is set. Failures are logged and do not
+    fail the request.
+    """
+    if not RCLONE_RC_URL:
+        print("INFO: refresh requested but GALLERY_RCLONE_RC_URL is unset — skipping rclone refresh", flush=True)
+        return
+    rel = (relative_path or '').replace(os.sep, '/').strip('/')
+    for cmd, extra in (('vfs/forget', {}), ('vfs/refresh', {'recursive': 'true'})):
+        params = dict(extra)
+        if rel:
+            params['dir'] = rel
+        try:
+            req = urllib.request.Request(
+                f"{RCLONE_RC_URL}/{cmd}",
+                data=json.dumps(params).encode(),
+                headers={'Content-Type': 'application/json'},
+                method='POST',
+            )
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                print(f"INFO: rclone {cmd} {params} -> {resp.read().decode('utf-8', 'replace').strip()}", flush=True)
+        except Exception as e:
+            print(f"WARNING: rclone {cmd} {params} failed: {e}", flush=True)
+
+@app.route('/galleryout/refresh_fs/<string:folder_key>', methods=['POST'])
+@deletion_ip_required
+def refresh_fs(folder_key):
+    """Re-list one folder from object storage, then sync it into SQLite.
+
+    Restricted to the deletion allowlist: a recursive rclone refresh walks the
+    mount and is not a public action. Normal page loads do not call this.
+    """
+    rel = key_to_path(folder_key)
+    if rel is None:
+        return jsonify({'status': 'error', 'message': 'Unknown folder.'}), 404
+    print(f"INFO: Refresh button: folder_key={folder_key!r} rel={rel!r}", flush=True)
+    refresh_mount_dir(rel)
+    folders = get_dynamic_folder_config(force_refresh=True)
+    if folder_key in folders:
+        # sync_folder_on_demand streams progress; consume it so the index commits.
+        for _chunk in sync_folder_on_demand(folders[folder_key]['path']):
+            pass
+    return jsonify({'ok': True, 'status': 'success', 'folder': folder_key})
+
 @app.route('/galleryout/login', methods=['POST'])
 def exhibition_login():
     import secrets # <--- FIX CRITICO: Import a livello di funzione prima di usarlo
@@ -5786,6 +5924,7 @@ def gallery_view(folder_key):
     except:
         available_raters =[]
     available_raters.insert(0, {'id': 'admin', 'name': 'System Admin'})
+    deletion_allowed, deletion_reason = is_deletion_allowed(get_client_ip())
     template_name = 'exhibition.html' if IS_EXHIBITION_MODE else 'index.html'
 
     return render_template(template_name, 
@@ -5805,6 +5944,8 @@ def gallery_view(folder_key):
                            selected_prefixes=selected_prefixes,
                            available_raters=available_raters, selected_raters=selected_raters, selected_rating_ranges=selected_rating_ranges,
                            protected_folder_keys=list(PROTECTED_FOLDER_KEYS),
+                           deletion_allowed=deletion_allowed,
+                           deletion_reason=deletion_reason,
                            show_favorites=request.args.get('favorites', 'false').lower() == 'true',
                            generate_waveforms=GENERATE_WAVEFORMS, enable_ai_search=ENABLE_AI_SEARCH, is_ai_search=False, ai_query="", is_omniquery=is_omniquery, omniquery_sql=omniquery_sql, omniquery_dictionary=get_omniquery_dictionary(),
                            is_global_search=is_global_search, 
@@ -6093,6 +6234,7 @@ def check_rescan_status(job_id):
     
 # [PATCHED: create_folder_in_move_dialog_v1]
 @app.route('/galleryout/create_folder', methods=['POST'])
+@deletion_ip_required
 @management_api_only
 def create_folder():
     data = request.get_json(silent=True) or {}
@@ -6472,6 +6614,7 @@ def serve_zip_file(filename):
     return send_from_directory(ZIP_CACHE_DIR, filename, as_attachment=True)
 
 @app.route('/galleryout/rename_folder/<string:folder_key>', methods=['POST'])
+@deletion_ip_required
 @management_api_only
 def rename_folder(folder_key):
     if folder_key in PROTECTED_FOLDER_KEYS:
@@ -6894,6 +7037,7 @@ def move_folder(folder_key):
 
 
 @app.route('/galleryout/delete_folder/<string:folder_key>', methods=['POST'])
+@deletion_ip_required
 @management_api_only
 def delete_folder(folder_key):
     if folder_key in PROTECTED_FOLDER_KEYS: return jsonify({'status': 'error', 'message': 'This folder cannot be deleted.'}), 403
@@ -7205,6 +7349,7 @@ def copy_batch():
     return jsonify({'status': status, 'message': msg}) 
  
 @app.route('/galleryout/delete_batch', methods=['POST'])
+@deletion_ip_required
 @management_api_only
 def delete_batch():
     try:
@@ -7301,6 +7446,7 @@ def toggle_favorite(file_id):
 
 # --- FIX: ROBUST DELETE ROUTE ---
 @app.route('/galleryout/delete/<string:file_id>', methods=['POST'])
+@deletion_ip_required
 @management_api_only
 def delete_file(file_id):
     with get_db_connection() as conn:
@@ -10073,6 +10219,7 @@ def collection_view(coll_id):
     except:
         available_raters =[]
     available_raters.insert(0, {'id': 'admin', 'name': 'System Admin'})
+    deletion_allowed, deletion_reason = is_deletion_allowed(get_client_ip())
     template_name = 'exhibition.html' if IS_EXHIBITION_MODE else 'index.html'
 
     return render_template(template_name, 
@@ -10090,6 +10237,8 @@ def collection_view(coll_id):
                            prefix_limit_reached=prefix_limit_reached,  
                            selected_extensions=selected_exts, selected_prefixes=selected_prefixes,
                            available_raters=available_raters, selected_raters=selected_raters, selected_rating_ranges=selected_rating_ranges, protected_folder_keys=list(PROTECTED_FOLDER_KEYS),
+                           deletion_allowed=deletion_allowed,
+                           deletion_reason=deletion_reason,
                            show_favorites=request.args.get('favorites', 'false').lower() == 'true',
                            generate_waveforms=GENERATE_WAVEFORMS, enable_ai_search=ENABLE_AI_SEARCH, is_ai_search=False, ai_query="", is_omniquery=False, omniquery_sql="", omniquery_dictionary=get_omniquery_dictionary(),
                            is_global_search=False, 
@@ -10856,6 +11005,7 @@ def load_omniquery_prompt():
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
 @app.route('/galleryout/api/omniquery/prompts/delete', methods=['POST'])
+@deletion_ip_required
 @management_api_only
 def delete_omniquery_prompt():
     name = request.json.get('name')
@@ -10957,6 +11107,7 @@ def load_omniquery_query():
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
 @app.route('/galleryout/api/omniquery/queries/delete', methods=['POST'])
+@deletion_ip_required
 @management_api_only
 def delete_omniquery_query():
     name = request.json.get('name')
@@ -11467,6 +11618,7 @@ def _register_remix_routes_inline():
         except Exception as e: return jsonify({'status': 'error', 'message': str(e)}), 500
 
     @app.route('/galleryout/api/remix/workflows/delete', methods=['POST'])
+    @deletion_ip_required
     @management_api_only
     def api_remix_delete_workflow():
         try:
